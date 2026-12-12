@@ -22,17 +22,39 @@ namespace {
 	// SH SSBO: 24 uints (48 half floats) per splat
 	constexpr int kShUintsPerSplat = 24;
 
+#if OFXSPLAT_USE_COMPUTE
 	// Projected data per visible splat: 2 uvec4 = 32 bytes
 	constexpr int kProjectedBytesPerSplat = 32;
+#else
+	// Buffer texture texels per splat (CPU sort path)
+	constexpr int kShTexelsPerSplat = kShUintsPerSplat / 4;
+
+	// Splat indices are passed to the vertex shader as float; exact up to 2^24
+	constexpr size_t kMaxExactFloatIndex = 16777216;
+#endif
 
 	// Must match 'scaler' in vert.glsl
 	constexpr float kPositionScale = 300.0f;
 
+#if OFXSPLAT_USE_COMPUTE
 	// GPU radix sort: one block = 256 threads x 16 elements (must match the .comp files)
 	constexpr GLuint kSortBlockSize = 256 * 16;
 
-	// Cap for compute dispatch sizes (the cull pass uses a grid-stride loop)
+	// Cap for compute dispatch sizes (the projection pass uses a grid-stride loop)
 	constexpr GLuint kMaxGroups = 65535;
+
+	// Shaders for the compute path (OpenGL 4.3)
+	const std::string kVertShader = "vert.glsl";
+	const std::string kFragShader = "frag.glsl";
+	constexpr int kRequiredGLMajor = 4;
+	constexpr int kRequiredGLMinor = 3;
+#else
+	// Shaders for the CPU sort path (OpenGL 4.1, macOS)
+	const std::string kVertShader = "vert_legacy.glsl";
+	const std::string kFragShader = "frag_legacy.glsl";
+	constexpr int kRequiredGLMajor = 4;
+	constexpr int kRequiredGLMinor = 1;
+#endif
 
 	// Read the PLY header text and the property names of the "vertex" element
 	bool readPlyHeader(const std::string& filename, std::string& header, std::vector<std::string>& vertexProps) {
@@ -88,23 +110,33 @@ namespace {
 // minOpacity : splats with opacity (0..1) below this are skipped
 //--------------------------------------------------------------
 void ofxSplat::setup(string pointCloud, size_t maxSplats, float minOpacity){
+#if !OFXSPLAT_USE_COMPUTE
+	// Stop a running sort thread before replacing the data (setup may be called again)
+	stopSortThread();
+	hasLastRequest = false;
+#endif
 	positions.clear();
 
-	// GPU culling / sorting needs OpenGL 4.3 (compute shaders)
+	// Check the OpenGL version required by this platform's rendering path
 	GLint glMajor = 0, glMinor = 0;
 	glGetIntegerv(GL_MAJOR_VERSION, &glMajor);
 	glGetIntegerv(GL_MINOR_VERSION, &glMinor);
-	if (glMajor < 4 || (glMajor == 4 && glMinor < 3)) {
-		std::cerr << "ofxSplat: OpenGL 4.3+ is required (current " << glMajor << "." << glMinor
-		          << "). Use settings.setGLVersion(4, 3) in main.cpp." << endl;
+	if (glMajor < kRequiredGLMajor || (glMajor == kRequiredGLMajor && glMinor < kRequiredGLMinor)) {
+		std::cerr << "ofxSplat: OpenGL " << kRequiredGLMajor << "." << kRequiredGLMinor
+		          << "+ is required (current " << glMajor << "." << glMinor
+		          << "). Use settings.setGLVersion(" << kRequiredGLMajor << ", " << kRequiredGLMinor
+		          << ") in main.cpp." << endl;
 		return;
 	}
+
+#if OFXSPLAT_USE_COMPUTE
 	if (!computeReady) {
 		computeReady = loadComputeShaders();
 		if (!computeReady) return;
 	}
+#endif
 
-	if (!shader.load(kShaderPath + "vert.glsl", kShaderPath + "frag.glsl")) {
+	if (!shader.load(kShaderPath + kVertShader, kShaderPath + kFragShader)) {
 		std::cerr << "ofxSplat: failed to load shaders from " << ofToDataPath(kShaderPath, true) << endl;
 	}
 
@@ -208,10 +240,17 @@ void ofxSplat::setup(string pointCloud, size_t maxSplats, float minOpacity){
 	// Pass 2: user limit
 	thinRows(rows, maxSplats);
 
+#if OFXSPLAT_USE_COMPUTE
 	// Pass 3: hardware limit (largest SSBO; the SH buffer is the biggest per splat)
 	GLint64 maxSsboBytes = 0;
 	glGetInteger64v(GL_MAX_SHADER_STORAGE_BLOCK_SIZE, &maxSsboBytes);
 	const size_t hwLimit = (size_t)maxSsboBytes / (kShUintsPerSplat * sizeof(uint32_t));
+#else
+	// Pass 3: hardware limits (buffer texture size, float index precision)
+	GLint maxTexels = 0;
+	glGetIntegerv(GL_MAX_TEXTURE_BUFFER_SIZE, &maxTexels);
+	const size_t hwLimit = std::min((size_t)maxTexels / kShTexelsPerSplat, kMaxExactFloatIndex);
+#endif
 	if (rows.size() > hwLimit) {
 		std::cerr << "ofxSplat: " << rows.size() << " splats exceed the GPU limit, thinning to " << hwLimit << endl;
 		thinRows(rows, hwLimit);
@@ -289,6 +328,9 @@ void ofxSplat::setup(string pointCloud, size_t maxSplats, float minOpacity){
 		}
 
 		geomBuffer.allocate(geom, GL_STATIC_DRAW);
+#if !OFXSPLAT_USE_COMPUTE
+		geomTex.allocateAsBufferTexture(geomBuffer, GL_RGBA32F);
+#endif
 		cout << "ofxSplat: GPU geometry buffer " << geom.size() * sizeof(float) / (1024.0 * 1024.0) << " MB" << endl;
 	}   // geom released here
 
@@ -317,6 +359,9 @@ void ofxSplat::setup(string pointCloud, size_t maxSplats, float minOpacity){
 		}
 
 		shBuffer.allocate(shData, GL_STATIC_DRAW);
+#if !OFXSPLAT_USE_COMPUTE
+		shTex.allocateAsBufferTexture(shBuffer, GL_RGBA32UI);
+#endif
 		cout << "ofxSplat: GPU SH buffer " << shData.size() * sizeof(uint32_t) / (1024.0 * 1024.0) << " MB" << endl;
 	}   // shData released here
 
@@ -330,6 +375,7 @@ void ofxSplat::setup(string pointCloud, size_t maxSplats, float minOpacity){
 	quadVbo.clear();
 	quadVbo.setVertexData(corners, 4, GL_STATIC_DRAW);
 
+#if OFXSPLAT_USE_COMPUTE
 	// ---- Buffers for GPU culling + radix sort ----
 	const GLsizeiptr indexBytes = (GLsizeiptr)(numSplats * sizeof(GLuint));
 	keysA.allocate(indexBytes, GL_DYNAMIC_COPY);
@@ -348,6 +394,24 @@ void ofxSplat::setup(string pointCloud, size_t maxSplats, float minOpacity){
 
 	cout << "ofxSplat: GPU sort / projection buffers "
 	     << (indexBytes * 4 + (GLsizeiptr)numSplats * kProjectedBytesPerSplat) / (1024.0 * 1024.0) << " MB" << endl;
+#else
+	// ---- CPU sort path: per-instance splat index (initially 0..N-1) ----
+	sortedIdx.resize(numSplats);
+	for (size_t i = 0; i < numSplats; ++i) sortedIdx[i] = (float)i;
+	sortBuffer.allocate(sortedIdx, GL_DYNAMIC_DRAW);
+
+	shader.begin();
+	const int idxLoc = shader.getAttributeLocation("splatIndex");
+	if (idxLoc < 0) {
+		std::cerr << "ofxSplat: attribute not found: splatIndex" << endl;
+	} else {
+		quadVbo.setAttributeBuffer(idxLoc, sortBuffer, 1, sizeof(float), 0);
+		quadVbo.setAttributeDivisor(idxLoc, 1);   // advance once per instance
+	}
+	shader.end();
+
+	startSortThread();
+#endif
 
 	// ---- Fit the camera to the data ----
 	// Use the 90th percentile radius so stray outlier splats don't push the camera away
@@ -389,7 +453,11 @@ void ofxSplat::update(){
 
 //--------------------------------------------------------------
 void ofxSplat::draw(){
+#if OFXSPLAT_USE_COMPUTE
 	if (positions.empty() || !computeReady) return;
+#else
+	if (positions.empty()) return;
+#endif
 
 	// Render with the active camera (orbit camera by default, or a camera set with setCamera)
 	ofCamera& camera = *activeCam;
@@ -415,6 +483,7 @@ void ofxSplat::draw(){
 	// Camera position in model space (used for view-dependent SH color)
 	const glm::vec3 camLocal = glm::vec3(glm::inverse(model) * glm::vec4(camera.getPosition(), 1.0f));
 
+#if OFXSPLAT_USE_COMPUTE
 	// (1) cull + (2) project + (3) radix sort on the GPU, for exactly this frame's camera
 	runGpuSort(view, camera.getProjectionMatrix(), camLocal, focal, viewportSize);
 
@@ -432,6 +501,67 @@ void ofxSplat::draw(){
 
 	// (4) draw the visible splats in sorted order
 	drawSorted();
+#else
+	// ---- Depth sort on the worker thread (only when the view changes) ----
+	const glm::mat4 projView = camera.getProjectionMatrix() * view;
+	bool gotNewOrder = false;
+	{
+		std::lock_guard<std::mutex> lock(sortMutex);
+		if (!hasLastRequest || projView != lastProjView || reverseSort != lastReverse) {
+			reqProjView = projView;
+			reqReverse = reverseSort;
+			sortRequested = true;
+			sortCv.notify_one();
+
+			lastProjView = projView;
+			lastReverse = reverseSort;
+			hasLastRequest = true;
+		}
+		if (sortResultReady) {
+			sortedIdx.swap(sortResult);
+			sortResultReady = false;
+			gotNewOrder = true;
+		}
+	}
+	if (gotNewOrder) {
+		sortBuffer.updateData(0, sortedIdx);
+	}
+
+	// Front-to-back blending (same as the WebGL version)
+	glEnable(GL_BLEND);
+	glBlendFuncSeparate(
+		GL_ONE_MINUS_DST_ALPHA,
+		GL_ONE,
+		GL_ONE_MINUS_DST_ALPHA,
+		GL_ONE);
+	glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
+
+	// The vertex shader projects each splat and evaluates its color
+	shader.begin();
+
+	shader.setUniformMatrix4f("view", view);
+	shader.setUniformMatrix4f("projection", camera.getProjectionMatrix());
+	shader.setUniformTexture("splatGeom", geomTex, 0);
+	shader.setUniformTexture("splatSH", shTex, 1);
+	shader.setUniform2f("focal", focal, focal);
+	shader.setUniform2f("viewport", viewportSize.x, viewportSize.y);
+	shader.setUniform3f("cam_pos", camLocal);
+
+	shader.setUniform3f("tint", tint.r, tint.g, tint.b);
+	shader.setUniform1f("brightness",  brightness);
+	shader.setUniform1f("contrast",    contrast);
+	shader.setUniform1f("saturation",  saturation);
+	shader.setUniform1f("temperature", temperature);
+	shader.setUniform1f("alphaScale",  alphaScale);
+	shader.setUniform1i("antiAliased", antiAliased ? 1 : 0);
+	shader.setUniform1f("splatScale", splatScale);
+	shader.setUniform1f("maxSplatSize", maxSplatSize * fitRadius);
+	shader.setUniform1i("legacyShOrder", legacyShOrder ? 1 : 0);
+
+	// One quad per splat in the current sorted order
+	quadVbo.drawInstanced(GL_TRIANGLE_STRIP, 0, 4, (int)positions.size());
+
+#endif
 
 	shader.end();
 
@@ -449,6 +579,14 @@ void ofxSplat::draw(){
 	ofEnableAlphaBlending();   // restore OF's default blend mode
 }
 
+//--------------------------------------------------------------
+ofxSplat::~ofxSplat(){
+#if !OFXSPLAT_USE_COMPUTE
+	stopSortThread();
+#endif
+}
+
+#if OFXSPLAT_USE_COMPUTE
 //--------------------------------------------------------------
 bool ofxSplat::loadComputeShaders(){
 	auto loadCompute = [](ofShader& s, const std::string& file) {
@@ -581,3 +719,126 @@ void ofxSplat::drawSorted(){
 	quadVbo.unbind();
 	drawCmdBuffer.unbind(GL_DRAW_INDIRECT_BUFFER);
 }
+
+#else   // !OFXSPLAT_USE_COMPUTE
+
+//--------------------------------------------------------------
+void ofxSplat::startSortThread(){
+	stopSortThread();
+	{
+		std::lock_guard<std::mutex> lock(sortMutex);
+		sortExit = false;
+		sortRequested = false;
+		sortResultReady = false;
+		sortResult.assign(positions.size(), 0.0f);
+	}
+	sortThread = std::thread(&ofxSplat::sortThreadFunc, this);
+}
+
+//--------------------------------------------------------------
+void ofxSplat::stopSortThread(){
+	if (!sortThread.joinable()) return;
+	{
+		std::lock_guard<std::mutex> lock(sortMutex);
+		sortExit = true;
+	}
+	sortCv.notify_one();
+	sortThread.join();
+}
+
+//--------------------------------------------------------------
+void ofxSplat::sortThreadFunc(){
+	while (true) {
+		glm::mat4 projview;
+		bool reverse;
+		{
+			std::unique_lock<std::mutex> lock(sortMutex);
+			sortCv.wait(lock, [this] { return sortRequested || sortExit; });
+			if (sortExit) break;
+			projview = reqProjView;
+			reverse = reqReverse;
+			sortRequested = false;
+		}
+
+		// Heavy work without holding the lock
+		computeSort(projview, reverse, sortWork, workerScratch);
+
+		{
+			std::lock_guard<std::mutex> lock(sortMutex);
+			sortResult.swap(sortWork);
+			sortResultReady = true;
+		}
+	}
+}
+
+//--------------------------------------------------------------
+// 16-bit counting sort by view distance (log-scaled buckets), front to back
+// (or back to front if reverse). Writes the splat index for each draw position.
+//--------------------------------------------------------------
+void ofxSplat::computeSort(const glm::mat4& projview, bool reverse, std::vector<float>& out, SortScratch& scratch){
+	std::vector<float>& depthKeys  = scratch.depthKeys;
+	std::vector<int32_t>& depths   = scratch.depths;
+	std::vector<uint32_t>& counts  = scratch.counts;
+	std::vector<uint32_t>& starts  = scratch.starts;
+
+	const size_t numSplats = positions.size();
+	const float s = kPositionScale;
+	constexpr int kBuckets = 256 * 256;
+
+	depthKeys.resize(numSplats);
+	depths.resize(numSplats);
+	out.resize(numSplats);
+
+	// Distance along the view direction = clip-space w (row 3 of projview).
+	// Splats behind the camera (w <= 0) are excluded from the range.
+	float minW =  std::numeric_limits<float>::max();
+	float maxW = 0.0f;
+	for (size_t i = 0; i < numSplats; i++) {
+		const glm::vec3& p = positions[i];
+		const float w = projview[0][3] * p.x * s +
+		                projview[1][3] * p.y * s +
+		                projview[2][3] * p.z * s +
+		                projview[3][3];
+		depthKeys[i] = w;
+		if (w > 0.0f && std::isfinite(w)) {
+			minW = std::min(minW, w);
+			maxW = std::max(maxW, w);
+		}
+	}
+
+	// Logarithmic buckets: fine near the camera, coarse far away
+	const bool anyInFront = maxW > 0.0f;
+	const double logMin = anyInFront ? std::log((double)std::max(minW, 1e-6f)) : 0.0;
+	const double logMax = anyInFront ? std::log((double)std::max(maxW, 1e-6f)) : 1.0;
+	const double logRange = logMax - logMin;
+	const double scale = (logRange > 0.0) ? ((kBuckets - 2) / logRange) : 0.0;
+
+	counts.assign(kBuckets, 0);
+	for (size_t i = 0; i < numSplats; i++) {
+		const float w = depthKeys[i];
+		int32_t nd;
+		if (w > 0.0f && std::isfinite(w)) {
+			nd = (int32_t)(((double)std::log(w) - logMin) * scale);
+			nd = std::max(0, std::min(nd, kBuckets - 2));
+		} else {
+			nd = kBuckets - 1;   // behind the camera (culled in the shader): put last
+		}
+		depths[i] = nd;
+		counts[nd]++;
+	}
+
+	starts.resize(kBuckets);
+	uint32_t total = 0;
+	for (int i = 0; i < kBuckets; i++) {
+		starts[i] = total;
+		total += counts[i];
+	}
+
+	for (size_t i = 0; i < numSplats; i++) {
+		uint32_t pos = starts[depths[i]]++;
+		if (reverse) pos = (uint32_t)(numSplats - 1 - pos);   // far-to-near
+		out[pos] = (float)i;
+	}
+}
+
+#endif  // OFXSPLAT_USE_COMPUTE

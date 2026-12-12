@@ -4,8 +4,28 @@
 #include <vector>
 #include <cstdint>
 
-// Requires an OpenGL 4.3+ context (compute shaders, SSBOs, indirect drawing).
-// In main.cpp: ofGLWindowSettings settings; settings.setGLVersion(4, 3);
+// ---- Rendering path per platform ----
+//  Windows / Linux : OpenGL 4.3 compute shaders. Culling, projection and a radix sort
+//                    run on the GPU every frame. main.cpp: settings.setGLVersion(4, 3)
+//  macOS           : OpenGL 4.1 at most (no compute shaders). The depth sort runs on a
+//                    CPU worker thread and the projection runs in the vertex shader.
+//                    main.cpp: settings.setGLVersion(4, 1)
+// Define OFXSPLAT_USE_COMPUTE (0 or 1) before including this header to override.
+#ifndef OFXSPLAT_USE_COMPUTE
+	#if defined(TARGET_WIN32) || defined(TARGET_LINUX)
+		#define OFXSPLAT_USE_COMPUTE 1
+	#elif defined(TARGET_OSX)
+		#define OFXSPLAT_USE_COMPUTE 0
+	#else
+		#define OFXSPLAT_USE_COMPUTE 0   // other platforms: CPU sort fallback
+	#endif
+#endif
+
+#if !OFXSPLAT_USE_COMPUTE
+	#include <thread>
+	#include <mutex>
+	#include <condition_variable>
+#endif
 
 class ofxSplat {
 public:
@@ -15,6 +35,8 @@ public:
 	void setup(string pointCloud, size_t maxSplats = 0, float minOpacity = 0.0f);
 	void update();
 	void draw();
+
+	~ofxSplat();
 
 	// True after a PLY file has been loaded successfully
 	bool isLoaded() const { return !positions.empty(); }
@@ -76,13 +98,14 @@ private:
 	// Unit quad (4 corners) drawn once per splat with instancing
 	ofVbo quadVbo;
 
-	// Per-splat data on the GPU (SSBOs read by the projection compute shader)
+	// Per-splat data on the GPU
 	ofBufferObject geomBuffer;   // 4 vec4 per splat (position, opacity, color, covariance)
 	ofBufferObject shBuffer;     // 24 uints per splat (SH as half floats)
 
 	// Splat centers (model space, unscaled), used for camera fitting
 	std::vector<glm::vec3> positions;
 
+#if OFXSPLAT_USE_COMPUTE
 	// ---- GPU culling + projection + radix sort (compute shaders) ----
 	// Every frame: (1) cull and (2) project the visible splats (screen quad + color),
 	// (3) sort them with a 4-pass 8-bit LSD radix sort, then (4) draw them in order
@@ -106,4 +129,46 @@ private:
 	ofBufferObject projectedBuffer; // per visible splat: screen quad + color (2 uvec4)
 	ofBufferObject drawCmdBuffer;  // DrawArraysIndirectCommand; instanceCount = visible splats
 	GLuint numSortBlocks = 0;
+#else
+	// ---- CPU sort path (macOS: no compute shaders in OpenGL 4.1) ----
+	// The vertex shader reads the per-splat data through buffer textures and
+	// projects each splat. The depth sort runs on a worker thread when the
+	// camera changes; draw() uploads the newest finished order.
+	ofTexture geomTex;           // geomBuffer as RGBA32F buffer texture
+	ofTexture shTex;             // shBuffer as RGBA32UI buffer texture
+
+	ofBufferObject sortBuffer;   // per-instance splat index (float) in sorted order
+	std::vector<float> sortedIdx;
+
+	void startSortThread();
+	void stopSortThread();
+	void sortThreadFunc();
+
+	struct SortScratch {
+		std::vector<float> depthKeys;
+		std::vector<int32_t> depths;
+		std::vector<uint32_t> counts;
+		std::vector<uint32_t> starts;
+	};
+	void computeSort(const glm::mat4& projview, bool reverse, std::vector<float>& out, SortScratch& scratch);
+
+	std::thread sortThread;
+	std::mutex sortMutex;
+	std::condition_variable sortCv;
+	bool sortRequested = false;     // guarded by sortMutex
+	bool sortExit = false;          // guarded by sortMutex
+	bool sortResultReady = false;   // guarded by sortMutex
+	glm::mat4 reqProjView;          // guarded by sortMutex
+	bool reqReverse = false;        // guarded by sortMutex
+	std::vector<float> sortResult;  // guarded by sortMutex
+
+	// Last request sent from draw() (main thread only)
+	glm::mat4 lastProjView;
+	bool lastReverse = false;
+	bool hasLastRequest = false;
+
+	// Work buffers used only by the sort thread
+	std::vector<float> sortWork;
+	SortScratch workerScratch;
+#endif
 };
