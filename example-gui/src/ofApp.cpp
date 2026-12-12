@@ -162,9 +162,6 @@ void ofApp::drawGui() {
 	if (ImGui::CollapsingHeader("Debug")) {
 		ImGui::Checkbox("legacy SH order", &splat.legacyShOrder);
 		ImGui::Checkbox("reverse sort", &splat.reverseSort);
-		ImGui::Checkbox("sync sort", &splat.syncSort);
-		ImGui::SameLine();
-		ImGui::TextDisabled("(sort every frame, slower)");
 		ImGui::Checkbox("anti-aliased", &splat.antiAliased);
 		ImGui::SameLine();
 		ImGui::TextDisabled("(auto-detected on load)");

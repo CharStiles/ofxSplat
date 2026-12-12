@@ -1,0 +1,47 @@
+// (3a) Radix sort: per-block histogram of the current 8-bit digit.
+// hist is stored digit-major: hist[digit * numBlocks + block], so a scan over it
+// gives every block the output offset for each digit.
+#version 430
+
+#define WG 256
+#define ITEMS 16   // elements per thread; one block = WG * ITEMS elements
+
+layout(local_size_x = WG) in;
+
+layout(std430, binding = 1) readonly buffer KeysIn { uint keysIn[]; };
+layout(std430, binding = 5) readonly buffer DrawCmd {
+	uint vertCount;
+	uint instanceCount;
+	uint firstVertex;
+	uint baseInstance;
+};
+layout(std430, binding = 6) writeonly buffer Hist { uint hist[]; };
+
+uniform int shift;       // 0, 8, 16, 24
+uniform int numBlocks;
+
+shared uint s_hist[256];
+
+void main() {
+	uint lid = gl_LocalInvocationID.x;
+	uint block = gl_WorkGroupID.x;
+	uint count = instanceCount;
+	uint base = block * WG * ITEMS;
+	uint nb = uint(numBlocks);
+
+	s_hist[lid] = 0u;
+	barrier();
+
+	if (base < count) {
+		for (uint k = 0u; k < ITEMS; ++k) {
+			uint i = base + k * WG + lid;
+			if (i < count) {
+				uint d = (keysIn[i] >> uint(shift)) & 255u;
+				atomicAdd(s_hist[d], 1u);
+			}
+		}
+	}
+	barrier();
+
+	hist[lid * nb + block] = s_hist[lid];
+}

@@ -279,6 +279,12 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="..\shaders\frag.glsl" />
+    <None Include="..\shaders\splat_cull.comp" />
+    <None Include="..\shaders\splat_project.comp" />
+    <None Include="..\shaders\splat_radix_hist.comp" />
+    <None Include="..\shaders\splat_radix_scan_blocks.comp" />
+    <None Include="..\shaders\splat_radix_scan_digits.comp" />
+    <None Include="..\shaders\splat_radix_scatter.comp" />
     <None Include="..\shaders\vert.glsl" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

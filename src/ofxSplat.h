@@ -3,9 +3,9 @@
 #include "ofMain.h"
 #include <vector>
 #include <cstdint>
-#include <thread>
-#include <mutex>
-#include <condition_variable>
+
+// Requires an OpenGL 4.3+ context (compute shaders, SSBOs, indirect drawing).
+// In main.cpp: ofGLWindowSettings settings; settings.setGLVersion(4, 3);
 
 class ofxSplat {
 public:
@@ -15,8 +15,6 @@ public:
 	void setup(string pointCloud, size_t maxSplats = 0, float minOpacity = 0.0f);
 	void update();
 	void draw();
-
-	~ofxSplat();
 
 	// True after a PLY file has been loaded successfully
 	bool isLoaded() const { return !positions.empty(); }
@@ -69,9 +67,6 @@ public:
 	// Reverse the depth sort order (shows the back side; used as an effect)
 	bool reverseSort = false;
 
-	// Debug: sort on the main thread every frame the view changes (slower, but never lags behind)
-	bool syncSort = false;
-
 private:
 	ofCamera* activeCam = &cam;
 	float fitRadius = 1.0f;
@@ -81,53 +76,34 @@ private:
 	// Unit quad (4 corners) drawn once per splat with instancing
 	ofVbo quadVbo;
 
-	// Per-splat data on the GPU, read via buffer textures
-	ofBufferObject geomBuffer;   // 4 RGBA32F texels per splat (position, opacity, color, covariance)
-	ofTexture geomTex;
-	ofBufferObject shBuffer;     // 6 RGBA32UI texels per splat (SH as half floats)
-	ofTexture shTex;
+	// Per-splat data on the GPU (SSBOs read by the projection compute shader)
+	ofBufferObject geomBuffer;   // 4 vec4 per splat (position, opacity, color, covariance)
+	ofBufferObject shBuffer;     // 24 uints per splat (SH as half floats)
 
-	// Per-instance splat index in sorted order (updated every frame)
-	ofBufferObject sortBuffer;
-	std::vector<float> sortedIdx;
-
-	// Splat centers (model space, unscaled) kept on the CPU for depth sorting
+	// Splat centers (model space, unscaled), used for camera fitting
 	std::vector<glm::vec3> positions;
 
-	// ---- Background depth sort ----
-	// The sort runs on a worker thread and only when the camera (or sort
-	// direction) changes. draw() uploads the newest finished result.
-	void startSortThread();
-	void stopSortThread();
-	void sortThreadFunc();
-	// Scratch buffers for one sort (separate sets for the worker and the main thread)
-	struct SortScratch {
-		std::vector<float> depthKeys;
-		std::vector<int32_t> depths;
-		std::vector<uint32_t> counts;
-		std::vector<uint32_t> starts;
-	};
-	void computeSort(const glm::mat4& projview, bool reverse, std::vector<float>& out, SortScratch& scratch);
+	// ---- GPU culling + projection + radix sort (compute shaders) ----
+	// Every frame: (1) cull and (2) project the visible splats (screen quad + color),
+	// (3) sort them with a 4-pass 8-bit LSD radix sort, then (4) draw them in order
+	// with glDrawArraysIndirect. Nothing is read back to the CPU.
+	bool loadComputeShaders();
+	void runGpuSort(const glm::mat4& view, const glm::mat4& projection,
+	                const glm::vec3& camLocal, float focal, const glm::vec2& viewportSize);
+	void drawSorted();
 
-	std::thread sortThread;
-	std::mutex sortMutex;
-	std::condition_variable sortCv;
-	bool sortRequested = false;     // guarded by sortMutex
-	bool sortExit = false;          // guarded by sortMutex
-	bool sortResultReady = false;   // guarded by sortMutex
-	glm::mat4 reqProjView;          // guarded by sortMutex
-	bool reqReverse = false;        // guarded by sortMutex
-	std::vector<float> sortResult;  // guarded by sortMutex
+	bool computeReady = false;
+	ofShader projectShader;
+	ofShader histShader;
+	ofShader scanBlocksShader;
+	ofShader scanDigitsShader;
+	ofShader scatterShader;
 
-	// Last request sent from draw() (main thread only)
-	glm::mat4 lastProjView;
-	bool lastReverse = false;
-	bool hasLastRequest = false;
-
-	// Work buffers used only by the sort thread
-	std::vector<float> sortWork;
-	SortScratch workerScratch;
-
-	// Used only by the main thread when syncSort is on
-	SortScratch mainScratch;
+	ofBufferObject keysA, valsA;   // ping-pong buffers; the final sorted result ends up in A
+	ofBufferObject keysB, valsB;
+	ofBufferObject histBuffer;     // per-block digit counts (digit-major)
+	ofBufferObject digitBuffer;    // 256 digit totals / offsets
+	ofBufferObject projectedBuffer; // per visible splat: screen quad + color (2 uvec4)
+	ofBufferObject drawCmdBuffer;  // DrawArraysIndirectCommand; instanceCount = visible splats
+	GLuint numSortBlocks = 0;
 };

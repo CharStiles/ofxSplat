@@ -157,5 +157,23 @@
     <None Include="..\shaders\vert.glsl">
       <Filter>addons\ofxSplat\shaders</Filter>
     </None>
+    <None Include="..\shaders\splat_cull.comp">
+      <Filter>addons\ofxSplat\shaders</Filter>
+    </None>
+    <None Include="..\shaders\splat_radix_hist.comp">
+      <Filter>addons\ofxSplat\shaders</Filter>
+    </None>
+    <None Include="..\shaders\splat_radix_scan_blocks.comp">
+      <Filter>addons\ofxSplat\shaders</Filter>
+    </None>
+    <None Include="..\shaders\splat_radix_scan_digits.comp">
+      <Filter>addons\ofxSplat\shaders</Filter>
+    </None>
+    <None Include="..\shaders\splat_radix_scatter.comp">
+      <Filter>addons\ofxSplat\shaders</Filter>
+    </None>
+    <None Include="..\shaders\splat_project.comp">
+      <Filter>addons\ofxSplat\shaders</Filter>
+    </None>
   </ItemGroup>
 </Project>
