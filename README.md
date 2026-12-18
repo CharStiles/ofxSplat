@@ -3,10 +3,6 @@ ofxSplat
 
 A 3D Gaussian Splatting renderer addon for openFrameworks.
 
-> **This is a fork of [CharStiles/ofxSplat](https://github.com/CharStiles/ofxSplat).**
-> It fixes several rendering bugs, adds support for large splat files (millions of splats),
-> and includes a color grading / viewer example with an ImGui interface.
-
 Introduction
 -------------
 This is a [3D Gaussian Splatting](https://repo-sam.inria.fr/fungraph/3d-gaussian-splatting/) renderer modeled after [antimatter15's WebGL](https://github.com/antimatter15/splat) implementation.
