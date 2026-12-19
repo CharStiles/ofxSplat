@@ -1,0 +1,100 @@
+// (3d) Radix sort: stable scatter of (key, value) pairs by the current 8-bit digit.
+// Each block processes its elements in order, in sub-chunks of WG elements.
+// Rank within a sub-chunk = rank within the thread's group of 32 + counts of the
+// same digit in earlier groups. Stability is required for an LSD radix sort.
+#version 430
+
+#define WG 256
+#define ITEMS 16
+#define GROUP 32
+#define NUM_GROUPS (WG / GROUP)
+#define INVALID_DIGIT 256u
+
+layout(local_size_x = WG) in;
+
+layout(std430, binding = 1) readonly buffer KeysIn { uint keysIn[]; };
+layout(std430, binding = 2) readonly buffer ValsIn { uint valsIn[]; };
+layout(std430, binding = 3) writeonly buffer KeysOut { uint keysOut[]; };
+layout(std430, binding = 4) writeonly buffer ValsOut { uint valsOut[]; };
+layout(std430, binding = 5) readonly buffer DrawCmd {
+	uint vertCount;
+	uint instanceCount;
+	uint firstVertex;
+	uint baseInstance;
+};
+layout(std430, binding = 6) readonly buffer Hist { uint hist[]; };
+layout(std430, binding = 7) readonly buffer Digits { uint digitOffsets[256]; };
+
+uniform int shift;
+uniform int numBlocks;
+
+shared uint s_digit[WG];
+shared uint s_groupCount[NUM_GROUPS * 256];   // [group][digit]
+shared uint s_running[256];                   // elements of each digit already placed by this block
+
+void main() {
+	uint lid = gl_LocalInvocationID.x;
+	uint block = gl_WorkGroupID.x;
+	uint count = instanceCount;
+	uint base = block * WG * ITEMS;
+	uint nb = uint(numBlocks);
+
+	// Whole block is past the end (uniform for the workgroup, so returning is safe)
+	if (base >= count) {
+		return;
+	}
+
+	uint group = lid / GROUP;
+	uint lane = lid % GROUP;
+	uint groupStart = group * GROUP;
+
+	s_running[lid] = 0u;
+
+	for (uint k = 0u; k < ITEMS; ++k) {
+		uint i = base + k * WG + lid;
+		bool valid = i < count;
+		uint key = valid ? keysIn[i] : 0u;
+		uint val = valid ? valsIn[i] : 0u;
+		uint d = valid ? ((key >> uint(shift)) & 255u) : INVALID_DIGIT;
+
+		s_digit[lid] = d;
+		for (uint j = lid; j < NUM_GROUPS * 256u; j += WG) {
+			s_groupCount[j] = 0u;
+		}
+		barrier();
+
+		// Rank among earlier lanes of my group with the same digit,
+		// and whether I am the last lane of my group with this digit
+		uint rankInGroup = 0u;
+		bool isLast = true;
+		for (uint j = 0u; j < GROUP; ++j) {
+			if (s_digit[groupStart + j] == d) {
+				if (j < lane) rankInGroup++;
+				else if (j > lane) isLast = false;
+			}
+		}
+		if (valid && isLast) {
+			s_groupCount[group * 256u + d] = rankInGroup + 1u;
+		}
+		barrier();
+
+		if (valid) {
+			uint rank = rankInGroup;
+			for (uint g = 0u; g < group; ++g) {
+				rank += s_groupCount[g * 256u + d];
+			}
+			uint dst = digitOffsets[d] + hist[d * nb + block] + s_running[d] + rank;
+			keysOut[dst] = key;
+			valsOut[dst] = val;
+		}
+		barrier();
+
+		// Advance the running count of digit 'lid' by this sub-chunk's total
+		uint add = 0u;
+		for (uint g = 0u; g < NUM_GROUPS; ++g) {
+			add += s_groupCount[g * 256u + lid];
+		}
+		s_running[lid] += add;
+		barrier();
+	}
+}

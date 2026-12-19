@@ -1,0 +1,47 @@
+// (3b) Radix sort: for each digit (one workgroup per digit), exclusive scan of the
+// per-block counts. Also writes the total count of each digit.
+#version 430
+
+#define WG 256
+
+layout(local_size_x = WG) in;
+
+layout(std430, binding = 6) buffer Hist { uint hist[]; };
+layout(std430, binding = 7) buffer Digits { uint digitTotals[256]; };
+
+uniform int numBlocks;
+
+shared uint s_data[WG];
+
+void main() {
+	uint lid = gl_LocalInvocationID.x;
+	uint d = gl_WorkGroupID.x;
+	uint nb = uint(numBlocks);
+
+	uint carry = 0u;
+	for (uint start = 0u; start < nb; start += WG) {
+		uint idx = start + lid;
+		uint v = (idx < nb) ? hist[d * nb + idx] : 0u;
+		s_data[lid] = v;
+		barrier();
+
+		// Inclusive scan (Hillis-Steele)
+		for (uint off = 1u; off < WG; off <<= 1u) {
+			uint t = (lid >= off) ? s_data[lid - off] : 0u;
+			barrier();
+			s_data[lid] += t;
+			barrier();
+		}
+
+		if (idx < nb) {
+			hist[d * nb + idx] = carry + s_data[lid] - v;   // exclusive
+		}
+		uint chunkTotal = s_data[WG - 1u];
+		barrier();
+		carry += chunkTotal;
+	}
+
+	if (lid == 0u) {
+		digitTotals[d] = carry;
+	}
+}

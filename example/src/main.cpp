@@ -2,16 +2,21 @@
 #include "ofApp.h"
 
 //========================================================================
-int main( ){
-
-	//Use ofGLFWWindowSettings for more options like multi-monitor fullscreen
+int main() {
 	ofGLWindowSettings settings;
-	settings.setSize(1024, 768);
-	settings.windowMode = OF_WINDOW; //can also be OF_FULLSCREEN
-    settings.setGLVersion(3, 2);
+
+#ifdef TARGET_OSX
+	// macOS supports OpenGL 4.1 at most: ofxSplat uses its CPU sort path
+	settings.setGLVersion(4, 1);
+#else
+	// Windows / Linux: OpenGL 4.3 for the compute shader path (GPU culling, projection, sort)
+	settings.setGLVersion(4, 3);
+#endif
+
+	settings.setSize(1600, 900);
+	settings.windowMode = OF_WINDOW;
+
 	auto window = ofCreateWindow(settings);
-
-	ofRunApp(window, make_shared<ofApp>());
+	ofRunApp(window, std::make_shared<ofApp>());
 	ofRunMainLoop();
-
 }

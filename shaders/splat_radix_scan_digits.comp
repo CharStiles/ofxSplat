@@ -1,0 +1,24 @@
+// (3c) Radix sort: exclusive scan of the 256 digit totals -> start offset of each digit.
+#version 430
+
+layout(local_size_x = 256) in;
+
+layout(std430, binding = 7) buffer Digits { uint digitTotals[256]; };
+
+shared uint s_data[256];
+
+void main() {
+	uint lid = gl_LocalInvocationID.x;
+	uint v = digitTotals[lid];
+	s_data[lid] = v;
+	barrier();
+
+	for (uint off = 1u; off < 256u; off <<= 1u) {
+		uint t = (lid >= off) ? s_data[lid - off] : 0u;
+		barrier();
+		s_data[lid] += t;
+		barrier();
+	}
+
+	digitTotals[lid] = s_data[lid] - v;   // exclusive: start offset of each digit
+}

@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <ClCompile Include="src\ofApp.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="src\main.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\ofxSplat.cpp">
+      <Filter>addons\ofxSplat\src</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\ply.cpp">
+      <Filter>addons\ofxSplat\src</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\WalkCamera.cpp">
+      <Filter>addons\ofxSplat\src</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <Filter Include="src">
+      <UniqueIdentifier>{d8376475-7454-4a24-b08a-aac121d3ad6f}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="addons">
+      <UniqueIdentifier>{14849015--89E-2-4E-27-A-633-6BE89F8B2670}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="addons\ofxSplat">
+      <UniqueIdentifier>{D1C4A4FD--5A6-9-4A-90-8-E0B-09A2D611B2D2}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="addons\ofxSplat\src">
+      <UniqueIdentifier>{E427C527--A09-7-44-B3-8-73B-D1EF1C3791FB}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="addons\ofxSplat\shaders">
+      <UniqueIdentifier>{d11a55b0-dc3d-4b42-bab1-8b750141e30b}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="src\ofApp.h">
+      <Filter>src</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\ofxSplat.h">
+      <Filter>addons\ofxSplat\src</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\ply.h">
+      <Filter>addons\ofxSplat\src</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\WalkCamera.h">
+      <Filter>addons\ofxSplat\src</Filter>
+    </ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="icon.rc" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="..\shaders\frag.glsl">
+      <Filter>addons\ofxSplat\shaders</Filter>
+    </None>
+    <None Include="..\shaders\frag_legacy.glsl">
+      <Filter>addons\ofxSplat\shaders</Filter>
+    </None>
+    <None Include="..\shaders\splat_project.comp">
+      <Filter>addons\ofxSplat\shaders</Filter>
+    </None>
+    <None Include="..\shaders\splat_radix_hist.comp">
+      <Filter>addons\ofxSplat\shaders</Filter>
+    </None>
+    <None Include="..\shaders\splat_radix_scan_blocks.comp">
+      <Filter>addons\ofxSplat\shaders</Filter>
+    </None>
+    <None Include="..\shaders\splat_radix_scan_digits.comp">
+      <Filter>addons\ofxSplat\shaders</Filter>
+    </None>
+    <None Include="..\shaders\splat_radix_scatter.comp">
+      <Filter>addons\ofxSplat\shaders</Filter>
+    </None>
+    <None Include="..\shaders\vert.glsl">
+      <Filter>addons\ofxSplat\shaders</Filter>
+    </None>
+    <None Include="..\shaders\vert_legacy.glsl">
+      <Filter>addons\ofxSplat\shaders</Filter>
+    </None>
+  </ItemGroup>
+</Project>

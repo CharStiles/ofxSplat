@@ -1,4 +1,4 @@
-[200~###########################
+###########################
 # ignore generated binaries
 # but not the data folder
 ###########################
@@ -48,10 +48,61 @@ xcuserdata
 *.ilk
 *.aps
 ipch/
-.vs/*
+.vs/
 */obj/*
-obj
+obj/
 *.exe
+
+# Visual Studio - user-specific files
+*.user
+*.userosscache
+*.sln.docstates
+*.vcxproj.user
+
+# Visual Studio - build output folders (any depth)
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+[Ww]in32/
+[Aa][Rr][Mm]64/
+
+# Visual Studio - intermediate build files
+*.tlog
+*.lastbuildstate
+*.idb
+*.ipdb
+*.iobj
+*.exp
+*.recipe
+*.res
+*.pch
+*.obj
+*.unsuccessfulbuild
+*.cachefile
+
+# Visual Studio - IntelliSense / browse databases
+*.VC.db
+*.VC.db-shm
+*.VC.db-wal
+*.VC.opendb
+*.opendb
+*.db-shm
+*.db-wal
+*.ipch
+
+# Visual Studio - profiling / diagnostics
+*.psess
+*.vsp
+*.vspx
+*.diagsession
+
+# Visual Studio Code
+.vscode/
+
+# ReSharper
+_ReSharper*/
+*.DotSettings.user
 
 # Eclipse
 .metadata
@@ -78,9 +129,15 @@ local.properties
 # Windows
 # Image file caches
 Thumbs.db
+ehthumbs.db
 # Folder config file
 Desktop.ini
+# Recycle bin
+$RECYCLE.BIN/
 
 # Android
 .csettings
-./bin/data/lofi-bunny.ply
+
+##################
+# large data files
+##################
